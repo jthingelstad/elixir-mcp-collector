@@ -88,10 +88,17 @@ v2.0.x.
    it is about to publish with the collector's own verifier. A
    verification failure is an ordinary failed update (`self-update
    REFUSED`, retried hourly), never a `.refused` file. Naming an older
-   signed release still rolls the fleet back; a release from before
-   signing must first be signed by the `sign-release` workflow
-   (SECURITY.md). `installFloor` is the monotonicity rule: it only
-   moves up. The check rides the `/config` call at startup
+   signed release still rolls the fleet back, provided it is at or
+   above both the client's `installFloor` and, while enforcement is
+   on, the hub's `min_client_version`. These are two separate checks,
+   and the hub's minimum is the higher one: a signed release between
+   them installs and then gets 426 on lease and submit. A rollback
+   below the hub's minimum needs Jamie's approval to lower that minimum
+   and a hub deploy first (elixir-mcp `docs/RELEASING-COLLECTOR.md`).
+   A release from before signing must first be signed by the
+   `sign-release` workflow (SECURITY.md). `installFloor` is the
+   monotonicity rule: it only moves up, and it is not the door's
+   minimum. The check rides the `/config` call at startup
    and hourly after, so naming a version reaches the fleet within the
    hour. There is NO pin and no opt-out, deliberately: the fleet shares
    one rate budget and one contract, so a stale client is everyone's
@@ -122,7 +129,7 @@ v2.0.x.
    in `main`: no `.env`, no tokens, no network) and must report the
    named version. A release older than `version` is recognised by its
    token-check exit and accepted, so naming an older release still
-   rolls the fleet back. The swap keeps the replaced binary as
+   rolls the fleet back (within the two minimums above). The swap keeps the replaced binary as
    `<bin>.prev` and opens `<bin>.trial`. Until the first door response
    (any response, the watchdog's rule), `v2.Guard` counts starts that
    died without a clean exit. After three it restores `.prev`, writes

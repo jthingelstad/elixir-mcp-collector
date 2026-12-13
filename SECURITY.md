@@ -41,7 +41,11 @@ All of this happens before anything executes the download:
 4. **The floor.** Nothing older than `installFloor` in
    `internal/v2/trust.go` is installed, however it is signed. That is
    the version-monotonicity rule. Above the floor, naming an older
-   release is the hub's rollback lever and keeps working.
+   release is the hub's rollback lever and keeps working. The floor is
+   not the hub's minimum: while enforcement is on, the hub refuses
+   lease and submit (426 `client_too_old`) below its own
+   `min_client_version`, which is higher. A release between the two
+   installs and is then refused work.
 
 Only then does the updater run the new binary once (`collector version`,
 no tokens, no network) and swap it in. After that comes the trial and
@@ -171,7 +175,11 @@ Rollback is naming, not deleting (elixir-mcp
 collector installs it at its next config call, through the same checks
 and the same trial as any update.
 
-- **To a signed release:** name it. Nothing else is needed.
+- **To a signed release:** name it. That is all, as long as it is at or
+  above the hub's `min_client_version` while enforcement is on. Below that
+  minimum the hub refuses its lease and submit, so the minimum has to be
+  lowered first (Jamie's approval and a hub deploy; elixir-mcp
+  `docs/RELEASING-COLLECTOR.md`).
 - **To a release from before signing:** a verifying collector refuses
   it, because it has no `SHA256SUMS.sig`. Run the **sign-release**
   workflow (Actions → sign-release → Run workflow, tag `v2.0.NN`)
