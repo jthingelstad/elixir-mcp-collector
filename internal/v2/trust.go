@@ -66,13 +66,20 @@ const (
 )
 
 // installFloor is the oldest release self-update will install, however
-// validly signed and whatever the hub names. Naming an older release is
-// the hub's rollback lever and keeps working above it; below it are
-// releases the door no longer serves (its min_client_version). This is
-// the version-monotonicity rule: it only ever moves up, in a reviewed
-// change carried by a signed release - raise it when a release fixes a
-// security problem, so a replayed older one cannot bring it back. A var
-// so the tests can use small version numbers.
+// validly signed and whatever the hub names. It is the client's own
+// check and only that: it is not the hub's minimum. The door's
+// min_client_version is a separate check on the hub side, which answers
+// lease and submit with 426 client_too_old below it while enforcement is
+// on (it never refuses config). The hub's minimum sits well above this
+// floor, so a signed release between the two installs here and is then
+// refused work by the hub. Naming an older release is the hub's rollback
+// lever: it keeps working at or above both, and a rollback below the
+// hub's minimum first needs that minimum lowered (elixir-mcp
+// docs/RELEASING-COLLECTOR.md). This is the version-monotonicity rule: it
+// only ever moves up, in a reviewed change carried by a signed release -
+// raise it when a release fixes a security problem, so a replayed older
+// one cannot bring it back. A var so the tests can use small version
+// numbers.
 var installFloor = "v2.0.30"
 
 // versionRe is the shape of a release version: vMAJOR.MINOR.PATCH with an
