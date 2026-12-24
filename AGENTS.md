@@ -249,7 +249,9 @@ v2.0.x.
   `beforeSwap` writes the trial. `testdata/fakecollector` is a stand-in
   release (prove / outage / crash / legacy) that `fallback_test.go` and
   `scripts/test-systemd-unit.sh` build to crash and roll back for real.
-- `internal/envfile/` — `.env` loading. A group/world-readable file is
+- `internal/envfile/` — `.env` loading (`NAME=value` lines; a BOM,
+  surrounding spaces, a leading `export` and one pair of quotes are
+  forgiven, and a file it cannot read to the end is logged). A group/world-readable file is
   tightened to owner-only at startup and logged (doctor loads without
   repairing and reports). Repair-and-warn, never refuse: a refusal would
   stop a collector that ran fine before an automatic update.

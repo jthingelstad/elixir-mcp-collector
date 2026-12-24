@@ -15,6 +15,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"strings"
 )
 
 // Result says what Load found, for the startup log and for doctor.
@@ -29,9 +30,35 @@ type Result struct {
 	// RepairErr: it tried and could not.
 	Repaired  bool
 	RepairErr error
+	// Err: the file could not be read to its end (a line over the
+	// scanner's 64 KB, an I/O error). The lines before it were loaded.
+	Err error
 }
 
-var line = regexp.MustCompile(`^([A-Z0-9_]+)=(.*)$`)
+// One assignment, already trimmed: an optional shell `export`, the name,
+// the value.
+var line = regexp.MustCompile(`^(?:export[ \t]+)?([A-Z0-9_]+)=(.*)$`)
+
+// parse reads one line of the file as NAME=value. It forgives what
+// editors and habit add around the two secrets, none of which can be
+// part of one: a UTF-8 byte order mark on the first line (Windows
+// editors), spaces around the line or the value, a leading `export`, and
+// one pair of matching quotes around the value. A line that loaded
+// before loads the same; a comment or anything else is not ours.
+func parse(text string, first bool) (name, value string, ok bool) {
+	if first {
+		text = strings.TrimPrefix(text, "\xef\xbb\xbf")
+	}
+	m := line.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return "", "", false
+	}
+	value = strings.TrimSpace(m[2])
+	if n := len(value); n >= 2 && (value[0] == '"' || value[0] == '\'') && value[n-1] == value[0] {
+		value = value[1 : n-1]
+	}
+	return m[1], value, true
+}
 
 // Load reads path into the environment without overriding a variable
 // that is already set. With repair, a loose file is tightened to its
@@ -61,14 +88,22 @@ func Load(path string, repair bool) Result {
 		}
 	}
 	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if m := line.FindStringSubmatch(sc.Text()); m != nil {
-			if os.Getenv(m[1]) == "" {
-				os.Setenv(m[1], m[2])
-			}
+	for first := true; sc.Scan(); first = false {
+		if name, value, ok := parse(sc.Text(), first); ok && os.Getenv(name) == "" {
+			os.Setenv(name, value)
 		}
 	}
+	r.Err = sc.Err()
 	return r
+}
+
+// ReadWarning is the log line for a file that could not be read to its
+// end, or "" when it was. It names the path and the error, never a value.
+func (r Result) ReadWarning() string {
+	if r.Err == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s could not be read to the end, so any variable after that point is missing: %v", r.Path, r.Err)
 }
 
 // Warning is the log line for a loose file, or "" when there is none.
