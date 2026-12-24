@@ -117,11 +117,10 @@ try {
 
 $taskName = "ElixirMCPCollector"
 $env:ELIXIR_MCP_ENV_FILE = "$dir\.env"
-$action  = New-ScheduledTaskAction -Execute $exe
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 # Restart on failure, keep running indefinitely.
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
-# Pass the env-file location to the task's environment via a wrapper.
+# The task runs a wrapper, which is what gives it the env-file location.
 # Self-update and rollback swap the running .exe with two renames
 # (Windows cannot replace a running .exe in one); if the machine loses
 # power between them, collector.exe is missing and collector.exe.prev

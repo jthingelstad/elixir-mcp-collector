@@ -283,7 +283,8 @@ v2.0.x.
   `internal/update` (GitHub-polling updater) were DELETED 2026-09-06
   with the transport they served; do not reintroduce either.
 - `scripts/install.sh` — one-command install for macOS/Linux (download
-  binary + supervise via launchd/systemd). The copies a release
+  binary; on macOS also a launchd agent, elsewhere it prints how to
+  supervise it). The copies a release
   publishes are pinned by `scripts/pin-installers.sh` to that release's
   tag and binary checksums, and the README has operators verify them
   against the signed `SHA256SUMS` before running; the repository copies

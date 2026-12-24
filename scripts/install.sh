@@ -1,9 +1,11 @@
 #!/bin/sh
 # One-command install for the Elixir MCP collector (Go binary).
 # Downloads the release binary for this platform, verifies its SHA-256,
-# drops it next to your .env, and installs a supervisor service (launchd
-# on macOS, systemd on Linux) that keeps it running and restarts it on
-# self-update.
+# and drops it next to your .env. On macOS it also installs and starts a
+# launchd agent that keeps it running and restarts it on self-update. On
+# Linux and everything else it stops there and prints how to supervise
+# it: the systemd unit (scripts/elixir-collector.service) or
+# scripts/run-forever.sh.
 #
 # The copy published with each release is PINNED (scripts/pin-installers.sh):
 # it installs that release's binary, checked against the checksums baked
