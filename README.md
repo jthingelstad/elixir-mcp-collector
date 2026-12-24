@@ -228,8 +228,10 @@ grep -E ' (install|run-forever)\.sh$' SHA256SUMS | sha256sum -c - &&
 sh install.sh
 ```
 
-The installer notes that DSM has no user systemd and leaves the binary
-in place. Check what the supervisor resolves before you wire it to boot:
+Off macOS the installer starts nothing: it leaves the binary in place
+and prints how to supervise it, and on DSM, which has no systemd for
+you to use, that is `run-forever.sh`. Check what the supervisor
+resolves before you wire it to boot:
 
 ```sh
 sh run-forever.sh --check
