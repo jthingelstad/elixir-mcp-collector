@@ -144,6 +144,13 @@ const holdSlice = 60 * time.Second
 // Retry-After says.
 const maxFetchHold = 5 * time.Minute
 
+// updateDownloadTimeout bounds the release binary's download, body and
+// all. The door client's 30 s covers a whole answer, and the binary is
+// about 6.5 MB: a line under roughly 2 Mbit/s could never finish it, so
+// that collector stayed on its old version until the hub refused it. Kept
+// under WatchdogTimeout. A var so the tests need not wait.
+var updateDownloadTimeout = 4 * time.Minute
+
 // Response bounds (issue #6): every read stops at max+1, so an answer
 // over the bound is known to be too large without ever holding more.
 const (
@@ -468,6 +475,7 @@ func (c *Client) applyUpdate(rawURL, wantSha, version string) error {
 		return untrusted{err}
 	}
 	c.Log("info", fmt.Sprintf("%s is signed by release key %s and its signed SHA256SUMS covers the hash the hub named", version, key.Fingerprint))
+	client.Timeout = updateDownloadTimeout
 	data, err := download(&client, rawURL, maxUpdateBytes)
 	if err != nil {
 		return err

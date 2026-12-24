@@ -320,3 +320,39 @@ func TestOversizedUpdateIsRefused(t *testing.T) {
 		t.Fatalf("%v", l)
 	}
 }
+
+// The binary gets its own, longer time: the door client's timeout covers
+// a whole answer, and a slow line cannot take the binary inside it.
+func TestSlowBinaryDownloadOutlastsTheDoorTimeout(t *testing.T) {
+	if updateDownloadTimeout >= WatchdogTimeout {
+		t.Fatalf("a download may take %s, past the %s watchdog", updateDownloadTimeout, WatchdogTimeout)
+	}
+	_, self := target(t)
+	data := []byte("the real binary")
+	rel := signedRelease(t, "v9.0.0", data)
+	const door = 200 * time.Millisecond
+	rel.binary = func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(data[:4])
+		w.(http.Flusher).Flush()
+		time.Sleep(3 * door)
+		_, _ = w.Write(data[4:])
+	}
+	c := testClient("http://127.0.0.1:1", nil)
+	c.HTTP.Timeout = door
+	c.Version, c.Bin, c.releaseKeys = "v8.0.0", self, testKeyLine(t)
+	// The bytes are not a program, so the self-check is where a completed
+	// download stops; a cut one never gets that far.
+	if err := c.applyUpdate(rel.URL, rel.sha, "v9.0.0"); err == nil || !strings.Contains(err.Error(), "self-check") {
+		t.Fatalf("the download should have finished: %v", err)
+	}
+	if c.HTTP.Timeout != door {
+		t.Fatalf("the door client's own timeout changed to %s", c.HTTP.Timeout)
+	}
+
+	old := updateDownloadTimeout
+	updateDownloadTimeout = door
+	defer func() { updateDownloadTimeout = old }()
+	if err := c.applyUpdate(rel.URL, rel.sha, "v9.0.0"); err == nil || strings.Contains(err.Error(), "self-check") {
+		t.Fatalf("the download should still be bounded: %v", err)
+	}
+}
