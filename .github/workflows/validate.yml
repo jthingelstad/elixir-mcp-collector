@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.24"
+          go-version: "1.27"
       - run: gofmt -l . | tee /dev/stderr | (! read)
       - run: go vet ./...
       # ./... skips testdata; the fake release the fallback tests build
@@ -77,7 +77,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.24"
+          go-version: "1.27"
       - run: go vet ./...
       - run: go test ./...
   # install.ps1's user-only .env ACL, on a real Windows host, under both
@@ -117,7 +117,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.24"
+          go-version: "1.27"
       - run: sh scripts/test-systemd-unit.sh
   # The one required check: green only when every job above passed, so
   # the ruleset names one check however the jobs above change. A job
