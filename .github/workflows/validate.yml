@@ -7,8 +7,12 @@ on:
 
 # The job named `validate` is the check the `main` ruleset requires.
 # Rename both together or merges stop.
+# A pull request's runs share a group, so a new push cancels the old run.
+# Each push to main gets a group of its own: in a shared one GitHub keeps
+# one pending run and drops the rest, and a commit could publish a candidate
+# (release.yml) without its platform checks ever finishing.
 concurrency:
-  group: validate-${{ github.ref }}
+  group: validate-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # No AWS credentials in CI, ever. Green main IS the release gate
