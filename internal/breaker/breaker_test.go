@@ -120,3 +120,29 @@ func TestLoweredThresholdAppliesToTheNext403(t *testing.T) {
 		t.Fatal("the next 403 must open it against the new threshold")
 	}
 }
+
+// Remaining is what an open breaker has left, and reading it never
+// half-opens the breaker: only IsOpen does that.
+func TestRemainingCountsDownWithoutChangingState(t *testing.T) {
+	clock := time.Date(2026, 9, 6, 0, 0, 0, 0, time.UTC)
+	b := New(func() time.Time { return clock }, 2, 300)
+	if b.Remaining() != 0 {
+		t.Fatal("a closed breaker has nothing left to wait")
+	}
+	b.Record403()
+	b.Record403()
+	if b.Remaining() != 300*time.Second {
+		t.Fatalf("remaining = %v just after opening", b.Remaining())
+	}
+	clock = clock.Add(4 * time.Minute)
+	if b.Remaining() != 60*time.Second {
+		t.Fatalf("remaining = %v after four minutes", b.Remaining())
+	}
+	clock = clock.Add(2 * time.Minute)
+	if b.Remaining() != 0 || b.openedAt == nil {
+		t.Fatal("past the cooldown nothing remains, and Remaining leaves the probe to IsOpen")
+	}
+	if b.IsOpen() {
+		t.Fatal("half-open after the cooldown")
+	}
+}

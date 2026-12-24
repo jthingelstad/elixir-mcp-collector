@@ -368,7 +368,7 @@ func TestV2MissingOverflowBytesFallsBackToTheHubsValue(t *testing.T) {
 }
 
 // No breaker block: the breaker opens at its default five, and an open
-// breaker is waited out for its default 300 s. The wait used to be the
+// breaker is waited out for its default 300 s, in slices. The wait used to be the
 // config's cooldown_s, 0 when absent, so Run spun on an open breaker with
 // no sleep and no door contact until the watchdog killed it.
 func TestV2MissingBreakerCooldownWaitsTheBreakersDefault(t *testing.T) {
@@ -402,16 +402,27 @@ func TestV2MissingBreakerCooldownWaitsTheBreakersDefault(t *testing.T) {
 	if out.State != "breaker_open" {
 		t.Fatalf("five 403s must open the default breaker, got %s", out.State)
 	}
+	// The wait is taken a slice per check-in (hold_test.go); together the
+	// slices are the default cooldown, after which a probe is allowed.
+	for i := 0; out.State == "breaker_open"; i++ {
+		if i > 10 {
+			t.Fatal("the breaker never half-opened")
+		}
+		if out, err = c.PollOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var total time.Duration
+	for _, d := range slept[before:] {
+		if d > holdSlice {
+			t.Fatalf("one wait of %s outlasts a slice", d)
+		}
+		total += d
+	}
+	// The probe's own pacing sleep (1 ms) rides at the end.
 	want := breaker.DefaultCooldownS * time.Second
-	if got := slept[before:]; len(got) != 1 || got[0] != want {
-		t.Fatalf("an open breaker waited %v, want %v", got, want)
-	}
-	// That wait covered the cooldown: the next check-in may probe.
-	if out, err = c.PollOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if out.State == "breaker_open" {
-		t.Fatal("after waiting out the cooldown a probe must be allowed")
+	if total < want || total > want+time.Second {
+		t.Fatalf("an open breaker waited %v in all, want %v", total, want)
 	}
 }
 
