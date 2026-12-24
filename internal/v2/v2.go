@@ -752,7 +752,9 @@ func (c *Client) PollOnce(ctx context.Context) (Outcome, error) {
 		return c.refusedAsTooOld("lease", &l), nil
 	}
 	c.tooOld = false
-	if status == 429 || status == 409 || status == 401 {
+	// Any other answer is a refusal too: a 403 or a 5xx read as an empty
+	// queue made a refused collector look like an idle one.
+	if status != 200 {
 		c.Log("warn", fmt.Sprintf("lease refused HTTP %d %s %s", status, l.Error, l.Hint))
 		return Outcome{State: "refused", Wait: nextWait(&l, idleCheckIn, minCheckIn)}, nil
 	}
@@ -852,9 +854,12 @@ func (c *Client) PollOnce(ctx context.Context) (Outcome, error) {
 		return c.refusedAsTooOld("submit", &refusal), nil
 	}
 	if sStatus != 200 {
-		c.Log("warn", fmt.Sprintf("submit refused HTTP %d", sStatus))
+		var refusal lease
+		_ = json.Unmarshal(answer, &refusal)
+		c.Log("warn", fmt.Sprintf("submit refused HTTP %d %s %s", sStatus, refusal.Error, refusal.Hint))
+	} else {
+		c.jobsDone++
 	}
-	c.jobsDone++
 	// An overflow is a lost fetch and counts as one in the summary.
 	if overflow || !(fetched.Kind == "http" && fetched.Status == 200) {
 		c.fetchErrors++
