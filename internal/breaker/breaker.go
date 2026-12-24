@@ -59,6 +59,15 @@ func (b *Breaker) Configure(threshold, cooldownS int) {
 // never the raw config value, which is 0 when the field is absent.
 func (b *Breaker) Cooldown() time.Duration { return b.cooldown }
 
+// Remaining is how much of the cooldown an open breaker has left; 0 when
+// it is closed or due its probe. It changes no state.
+func (b *Breaker) Remaining() time.Duration {
+	if b.openedAt == nil {
+		return 0
+	}
+	return max(b.cooldown-b.now().Sub(*b.openedAt), 0)
+}
+
 func (b *Breaker) RecordSuccess() {
 	b.consecutive403 = 0
 	b.openedAt = nil

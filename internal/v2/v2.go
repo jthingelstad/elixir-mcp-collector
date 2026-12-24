@@ -131,6 +131,14 @@ const (
 // recovered the 2026-09-06 phase-1-redeploy wedge.
 const WatchdogTimeout = 5 * time.Minute
 
+// watchdogExit is how the watchdog ends the process; tests swap it.
+var watchdogExit = func() { os.Exit(1) }
+
+// holdSlice is the longest single sleep while fetching is stopped (an
+// open breaker): each slice ends in a door read, so a long wait never
+// looks like a wedge to the watchdog and Run still sees a shutdown.
+const holdSlice = 60 * time.Second
+
 // Response bounds (issue #6): every read stops at max+1, so an answer
 // over the bound is known to be too large without ever holding more.
 const (
@@ -712,9 +720,11 @@ func nextWait(l *lease, fallback, floor time.Duration) time.Duration {
 // polling) - the door says when to come back, and Run sleeps that long.
 func (c *Client) PollOnce(ctx context.Context) (Outcome, error) {
 	if c.brk.IsOpen() {
-		// The breaker's cooldown, not the config's: a missing cooldown_s
-		// is 0 there, and the breaker defaults it.
-		c.Sleep(c.brk.Cooldown())
+		// What is left of the breaker's cooldown, not the config's: a
+		// missing cooldown_s is 0 there, and the breaker defaults it.
+		if err := c.holdSliceWithContact(c.brk.Remaining()); err != nil {
+			return Outcome{}, err
+		}
 		return Outcome{State: "breaker_open"}, nil
 	}
 	var l lease
@@ -834,6 +844,19 @@ func (c *Client) PollOnce(ctx context.Context) (Outcome, error) {
 	return Outcome{State: "job", Wait: nextWait(&l, 0, 0)}, nil
 }
 
+// holdSliceWithContact waits out one slice of a wait during which nothing
+// is leased, then reads /config. The whole wait in one sleep (the hub's
+// breaker cooldown is 300 s) outlasted the watchdog, which restarted the
+// process and with it forgot why it was waiting. The read is a real door
+// round-trip, discarded: only an answer feeds the watchdog (call), so a
+// door that is down during the wait still ends in a restart. It is not
+// LoadConfig, which would push back the hourly self-update check.
+func (c *Client) holdSliceWithContact(remaining time.Duration) error {
+	c.Sleep(min(remaining, holdSlice))
+	_, err := c.call("GET", "/config", nil, nil)
+	return err
+}
+
 // tooOldConfigEvery bounds how often a refused-as-too-old client re-reads
 // /config while the refusal lasts: the first 426 re-reads it straight
 // away, and a self-update that failed is retried this often after,
@@ -913,7 +936,7 @@ func (c *Client) Run(ctx context.Context) error {
 		if c.Now().Sub(c.lastProgress) > WatchdogTimeout {
 			c.Log("error", "watchdog: no successful door contact in "+
 				WatchdogTimeout.String()+"; exiting for supervisor restart")
-			os.Exit(1)
+			watchdogExit()
 		}
 		if c.Now().Sub(c.lastConfig) > time.Hour {
 			if err := c.LoadConfig(true); err != nil {
