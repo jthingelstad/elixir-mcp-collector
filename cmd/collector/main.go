@@ -152,6 +152,9 @@ func main() {
 	if w := env.Warning(); w != "" {
 		logJSON("warn", w)
 	}
+	if w := env.ReadWarning(); w != "" {
+		logJSON("warn", w)
+	}
 	crToken := required("CR_API_TOKEN")
 	apiToken := required("ELIXIR_API_TOKEN")
 
