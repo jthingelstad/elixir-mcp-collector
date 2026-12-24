@@ -66,7 +66,11 @@ v2.0.x.
 3. **One global rate budget.** More collectors = resilience, never quota
    multiplication (ToS posture). Pacing (~1.5 s floor) and the 5×403
    circuit breaker are load-bearing and server-configured; never remove
-   them. 429s honor `Retry-After`.
+   them. 429s honor `Retry-After`, capped at 5 minutes and served
+   before the next lease (a lease lives 90 s). An open breaker and a
+   429 hold are waited out in slices of at most 60 s, each ending in a
+   `/config` read, so the watchdog (rule 6) never mistakes the wait for
+   a wedge.
 4. **Self-update obeys the UPDATE AUTHORITY, and a release must prove
    who published it.** A release build installs only the exact version
    + SHA-256 the server's config endpoint names (key
