@@ -122,3 +122,133 @@ func TestV2RunWaitsOutAnOpenBreakerWithoutTrippingTheWatchdog(t *testing.T) {
 		}
 	}
 }
+
+// throttledOnce answers the first fetch with a 429 naming retryAfter
+// seconds (nil names none), and every later one with a 200.
+func throttledOnce(retryAfter *int, fetches *int) func(context.Context, string) crapi.Result {
+	return func(context.Context, string) crapi.Result {
+		if *fetches++; *fetches == 1 {
+			return crapi.Result{Kind: "http", Status: 429, RetryAfterSeconds: retryAfter}
+		}
+		return crapi.Result{Kind: "http", Status: 200, BodyText: `{}`}
+	}
+}
+
+// After a 429 the hold used to be served by the pacing sleep, which runs
+// after the next lease is taken: a Retry-After longer than the 90 s lease
+// TTL held a job this collector could no longer submit. The hold is now
+// served before leasing, a slice per check-in with a door read after
+// each, and nothing is leased until it is over.
+func TestV2HoldAfter429IsServedBeforeTheNextLease(t *testing.T) {
+	door := newHoldDoor()
+	defer door.Close()
+	clock := &tickingClock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	fetches, retryAfter := 0, 150
+	var logs []string
+	c := &Client{
+		Base: door.URL, Token: "emcg_t", Version: "dev", HTTP: door.Client(),
+		Fetch: throttledOnce(&retryAfter, &fetches),
+		Log:   func(level, msg string) { logs = append(logs, level+" "+msg) },
+		Now:   clock.Now, Sleep: clock.Sleep,
+	}
+	if err := c.LoadConfig(false); err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.PollOnce(context.Background())
+	if err != nil || out.State != "job" {
+		t.Fatalf("the throttled job is still submitted: %+v %v", out, err)
+	}
+	if door.submits != 1 || !strings.Contains(strings.Join(logs, "\n"), "holding fetches 150s") {
+		t.Fatalf("submits=%d logs=%v", door.submits, logs)
+	}
+	throttledAt, configs, sleeps := clock.t, door.configs, len(clock.slept)
+
+	holds := 0
+	for {
+		if out, err = c.PollOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if out.State != "holding" {
+			break
+		}
+		if holds++; holds > 10 {
+			t.Fatal("the hold never ended")
+		}
+		if door.leases != 1 {
+			t.Fatalf("leased during the hold (%d leases)", door.leases)
+		}
+		if age := clock.t.Sub(c.lastProgress); age > holdSlice {
+			t.Fatalf("no door contact for %s during the hold", age)
+		}
+	}
+	if out.State != "job" || door.leases != 2 || fetches != 2 {
+		t.Fatalf("after the hold: %+v, %d leases, %d fetches", out, door.leases, fetches)
+	}
+	if holds != 3 || door.configs-configs != 3 {
+		t.Fatalf("150 s is three slices with a door read each: %d holds, %d reads", holds, door.configs-configs)
+	}
+	var held time.Duration
+	for _, d := range clock.slept[sleeps : sleeps+holds] {
+		if d > holdSlice {
+			t.Fatalf("one wait of %s outlasts a slice", d)
+		}
+		held += d
+	}
+	if want := 150 * time.Second; held < want-time.Second || held > want {
+		t.Fatalf("held %s, want %s", held, want)
+	}
+	// The lease that follows is fetched at once: only the ordinary pacing
+	// stands between them, well inside the lease's 90 s.
+	for _, d := range clock.slept[sleeps+holds:] {
+		if d > time.Duration(defaultPacingMS)*time.Millisecond {
+			t.Fatalf("the job leased after the hold waited %s before its fetch", d)
+		}
+	}
+	if clock.t.Sub(throttledAt) > 150*time.Second+5*time.Second {
+		t.Fatalf("resumed %s after the 429", clock.t.Sub(throttledAt))
+	}
+}
+
+// Retry-After is the CR API's to name, but not without limit: an hour
+// (or a nonsense value) must not park a collector that long.
+func TestV2HoldAfter429IsCapped(t *testing.T) {
+	for name, retryAfter := range map[string]*int{"an hour": ptr(3600), "none named": nil} {
+		door := newHoldDoor()
+		clock := &tickingClock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+		fetches := 0
+		c := &Client{
+			Base: door.URL, Token: "emcg_t", Version: "dev", HTTP: door.Client(),
+			Fetch: throttledOnce(retryAfter, &fetches),
+			Log:   func(string, string) {}, Now: clock.Now, Sleep: clock.Sleep,
+		}
+		if err := c.LoadConfig(false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.PollOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		start := clock.t
+		for i := 0; ; i++ {
+			out, err := c.PollOnce(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.State != "holding" {
+				break
+			}
+			if i > 20 {
+				t.Fatalf("%s: the hold never ended", name)
+			}
+		}
+		want := maxFetchHold
+		if retryAfter == nil {
+			want = 60 * time.Second
+		}
+		if got := clock.t.Sub(start); got < want-time.Second || got > want+5*time.Second {
+			t.Fatalf("%s: held %s, want %s", name, got, want)
+		}
+		door.Close()
+	}
+}
+
+func ptr(n int) *int { return &n }

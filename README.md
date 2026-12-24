@@ -520,7 +520,8 @@ is expected to update it when asked.
   as another collector.
 - It paces itself (server-configured, ~1.5 s floor) and opens a circuit
   breaker on repeated 403s rather than hammering the API; it honors
-  `Retry-After` on 429s.
+  `Retry-After` on 429s (five minutes at most), taking no new work
+  until the hold is over.
 - It judges the transport overflow limit on the gzip+base64 size it
   actually sends (raw battlelogs well above 250 KB routinely fit once
   compressed); a genuine overflow is submitted as a structured error and

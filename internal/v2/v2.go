@@ -105,6 +105,7 @@ type Client struct {
 	cfg              Config
 	brk              *breaker.Breaker
 	lastFetchStarted time.Time
+	holdUntil        time.Time // no lease before this: a 429 from the CR API
 	lastProgress     time.Time // last successful door round-trip (watchdog)
 	lastConfig       time.Time // last /config read, successful or not
 	// tooOld is set while the door refuses this client with 426
@@ -135,9 +136,13 @@ const WatchdogTimeout = 5 * time.Minute
 var watchdogExit = func() { os.Exit(1) }
 
 // holdSlice is the longest single sleep while fetching is stopped (an
-// open breaker): each slice ends in a door read, so a long wait never
+// open breaker, the hold after a 429): each slice ends in a door read, so a long wait never
 // looks like a wedge to the watchdog and Run still sees a shutdown.
 const holdSlice = 60 * time.Second
+
+// maxFetchHold caps the hold after a 429 from the CR API, whatever its
+// Retry-After says.
+const maxFetchHold = 5 * time.Minute
 
 // Response bounds (issue #6): every read stops at max+1, so an answer
 // over the bound is known to be too large without ever holding more.
@@ -685,7 +690,7 @@ func (c *Client) pace() {
 }
 
 type Outcome struct {
-	State string // "empty" | "job" | "breaker_open" | "refused" | "too_old"
+	State string // "empty" | "job" | "breaker_open" | "holding" | "refused" | "too_old"
 	// How long to wait before the next check-in: what the door said, or
 	// idleCheckIn when it said nothing. Zero means now, and only a
 	// granted job earns it.
@@ -727,6 +732,12 @@ func (c *Client) PollOnce(ctx context.Context) (Outcome, error) {
 		}
 		return Outcome{State: "breaker_open"}, nil
 	}
+	if hold := c.holdUntil.Sub(c.Now()); hold > 0 {
+		if err := c.holdSliceWithContact(hold); err != nil {
+			return Outcome{}, err
+		}
+		return Outcome{State: "holding"}, nil
+	}
 	var l lease
 	status, err := c.call("POST", "/lease", map[string]any{}, &l)
 	if err != nil {
@@ -752,9 +763,12 @@ func (c *Client) PollOnce(ctx context.Context) (Outcome, error) {
 		if fetched.RetryAfterSeconds != nil && *fetched.RetryAfterSeconds > 0 {
 			seconds = *fetched.RetryAfterSeconds
 		}
-		c.lastFetchStarted = c.Now().Add(time.Duration(seconds)*time.Second -
-			time.Duration(c.cfg.PacingMS)*time.Millisecond)
-		c.Log("warn", fmt.Sprintf("429 from the CR API; holding fetches %ds", seconds))
+		hold := min(time.Duration(seconds)*time.Second, maxFetchHold)
+		// Served at the top of the next check-ins, before anything is
+		// leased: a lease lives 90 s, and a hold taken after leasing (the
+		// pacing sleep, as this once was) outlived the job it held.
+		c.holdUntil = c.Now().Add(hold)
+		c.Log("warn", fmt.Sprintf("429 from the CR API; holding fetches %ds", int(hold/time.Second)))
 	}
 	if fetched.Kind == "http" && fetched.Status == 403 {
 		if c.brk.Record403() {
@@ -845,8 +859,8 @@ func (c *Client) PollOnce(ctx context.Context) (Outcome, error) {
 }
 
 // holdSliceWithContact waits out one slice of a wait during which nothing
-// is leased, then reads /config. The whole wait in one sleep (the hub's
-// breaker cooldown is 300 s) outlasted the watchdog, which restarted the
+// is leased (an open breaker, a 429 hold), then reads /config. The whole
+// wait in one sleep (the hub's breaker cooldown is 300 s) outlasted the watchdog, which restarted the
 // process and with it forgot why it was waiting. The read is a real door
 // round-trip, discarded: only an answer feeds the watchdog (call), so a
 // door that is down during the wait still ends in a restart. It is not
