@@ -340,3 +340,62 @@ func TestV2RunTooOldNeverLoops(t *testing.T) {
 		t.Fatalf("%d /config reads in %d check-ins", door.configs, door.leases)
 	}
 }
+
+// Any refusal the door can give is reported as one. A 403 or a 5xx on
+// /lease once read as an empty queue, and a refused submit counted as a
+// job done.
+func TestV2RefusalsAreNotIdleOrDone(t *testing.T) {
+	for _, status := range []int{403, 500, 503} {
+		door := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/config") {
+				_, _ = w.Write([]byte(`{"pacing_ms":1,"gateway":{"name":"t","channel":"bulk","status":"active"}}`))
+				return
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"door_says_no","hint":"ask"}`))
+		}))
+		var logs []logLine
+		now := time.Unix(1_800_000_000, 0)
+		c := tooOldClient(t, &tooOldDoor{Server: door}, &now, &logs)
+		if err := c.LoadConfig(false); err != nil {
+			t.Fatal(err)
+		}
+		out, err := c.PollOnce(context.Background())
+		door.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.State != "refused" || out.Wait < minCheckIn {
+			t.Fatalf("HTTP %d: %+v, want refused after a wait", status, out)
+		}
+		if countLogs(logs, "warn", fmt.Sprintf("lease refused HTTP %d door_says_no ask", status)) != 1 {
+			t.Fatalf("HTTP %d: logs %+v", status, logs)
+		}
+	}
+
+	door := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/config") {
+			_, _ = w.Write([]byte(`{"pacing_ms":1,"gateway":{"name":"t","channel":"bulk","status":"active"}}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/submit") {
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"error":"not_yours"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"job":{},"cr_path":"/players/%23X","lease":"l"}`))
+	}))
+	defer door.Close()
+	var logs []logLine
+	now := time.Unix(1_800_000_000, 0)
+	c := tooOldClient(t, &tooOldDoor{Server: door}, &now, &logs)
+	if err := c.LoadConfig(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PollOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.jobsDone != 0 || countLogs(logs, "warn", "submit refused HTTP 403 not_yours") != 1 {
+		t.Fatalf("jobsDone %d, logs %+v", c.jobsDone, logs)
+	}
+}
