@@ -338,19 +338,24 @@ func retryAfter(h http.Header) (time.Duration, bool) {
 // (trust.go), swap atomically, exit.
 func (c *Client) LoadConfig(selfUpdate bool) error {
 	c.lastConfig = c.Now()
-	status, err := c.call("GET", "/config", nil, &c.cfg)
+	// Into a fresh value, never the config in force: decoding over the
+	// old one keeps every field the hub stopped sending and every update
+	// row it removed, and a refused or malformed answer would half-apply.
+	var cfg Config
+	status, err := c.call("GET", "/config", nil, &cfg)
 	if err != nil {
 		return err
 	}
 	if status != 200 {
 		return fmt.Errorf("config refused: HTTP %d", status)
 	}
-	if c.cfg.PacingMS <= 0 {
-		c.cfg.PacingMS = defaultPacingMS
+	if cfg.PacingMS <= 0 {
+		cfg.PacingMS = defaultPacingMS
 	}
-	if c.cfg.OverflowBytes <= 0 {
-		c.cfg.OverflowBytes = defaultOverflowBytes
+	if cfg.OverflowBytes <= 0 {
+		cfg.OverflowBytes = defaultOverflowBytes
 	}
+	c.cfg = cfg
 	// Reconfigure in place rather than rebuilding: this runs hourly, and
 	// a fresh breaker would clear an OPEN one every refresh, resuming
 	// fetches the server had already told this collector to stop.
