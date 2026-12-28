@@ -1,7 +1,7 @@
 # One-command install for the Elixir MCP collector on Windows (PowerShell).
 # Downloads the release .exe for this machine, verifies its SHA-256, and
 # registers a Scheduled Task (built into Windows - no extra tooling) that
-# starts it at logon and restarts it if it stops.
+# starts it at logon, through a small loop that restarts it if it stops.
 #
 # The copy published with each release is PINNED (scripts/pin-installers.sh):
 # it installs that release's .exe, checked against the checksums baked in
@@ -108,7 +108,17 @@ try {
   }
   Write-Host "SHA256 verified against $tag."
 
-  # Verified: only now replace whatever is already installed.
+  # Verified: only now replace whatever is already installed. Windows
+  # will not overwrite a running .exe, so a collector from an earlier
+  # install is stopped first: its task (which ends the loop), then the
+  # process itself. The task is registered and started again below.
+  Stop-ScheduledTask -TaskName "ElixirMCPCollector" -ErrorAction SilentlyContinue
+  $running = @(Get-Process | Where-Object { $_.Path -eq $exe })
+  if ($running.Count -ne 0) {
+    Write-Host "Stopping the collector that is running..."
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    $running | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+  }
   Move-Item -Force $tmp $exe
 } finally {
   Remove-Item $tmp, $sums -ErrorAction SilentlyContinue
@@ -125,10 +135,28 @@ $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New
 # (Windows cannot replace a running .exe in one); if the machine loses
 # power between them, collector.exe is missing and collector.exe.prev
 # holds the previous build. The wrapper puts it back before starting.
+# It is also the loop that keeps the collector running: a self-update
+# exits 0 to be started again, which Task Scheduler takes for a finished
+# task, so until 2026-12-27 an update stopped the collector until the
+# next logon. Every exit is started again after 10 seconds, exit 2 after
+# a minute. Exit 2 is a missing token, which a restart cannot fix, but on
+# Windows a new release that panics exits 2 as well, and it must be
+# started again to be rolled back, so the loop never stops on it as
+# run-forever.sh does. (ping is the wait: timeout.exe refuses to run
+# without a console.)
 # (scripts/test-install-wrapper.ps1 runs the block between the markers.)
 # BEGIN wrapper
 $wrapper = "$dir\run-collector.cmd"
-"@echo off`r`nset ELIXIR_MCP_ENV_FILE=$dir\.env`r`nif not exist `"$exe`" if exist `"$exe.prev`" move /y `"$exe.prev`" `"$exe`" >nul`r`n`"$exe`"" | Out-File -Encoding ascii $wrapper
+@(
+  "@echo off"
+  "set ELIXIR_MCP_ENV_FILE=$dir\.env"
+  ":run"
+  "if not exist `"$exe`" if exist `"$exe.prev`" move /y `"$exe.prev`" `"$exe`" >nul"
+  "`"$exe`""
+  "if %errorlevel%==2 (set wait=61) else (set wait=11)"
+  "ping -n %wait% 127.0.0.1 >nul"
+  "goto run"
+) -join "`r`n" | Out-File -Encoding ascii $wrapper
 # END wrapper
 $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$wrapper`""
 

@@ -153,7 +153,8 @@ one, so a failed check stops it:
 ```
 
 Installs a Scheduled Task (built into Windows — nothing else to
-install) that starts at logon and restarts on failure.
+install) that starts at logon and starts the collector again whenever
+it exits.
 
 ### Linux
 
@@ -499,8 +500,10 @@ the new one into its place. A rollback parks the failed one as
 `collector.exe.failed`, deleted at the next start. Those two renames
 are a moment apart. If the machine loses power between them,
 `run-collector.cmd` (written by `install.ps1`) puts `collector.exe.prev`
-back before it starts the collector. Installs from before this change
-should re-run `install.ps1` to get that line.
+back before it starts the collector. It also starts the collector
+again after an update. Installs from before 2026-12-27 should re-run
+`install.ps1`: without the new `run-collector.cmd`, an update leaves the
+collector stopped until the next logon.
 
 **Can I pin or opt out? No.** There is no pin, no flag to choose a
 version, and no opt-out (`collector version` only prints the version

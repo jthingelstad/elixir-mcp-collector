@@ -77,9 +77,9 @@ hub holds for that version and platform from naming it. Code in
 | `.env` private | mode 600, which the collector repairs itself; the unit also sets `UMask=0077` | mode 600, which the collector repairs itself | a user-only ACL (you and SYSTEM, inheritance off), set and checked by `install.ps1`; **the collector does not check Windows ACLs** | mode 600, which the collector repairs itself. DSM shares can carry ACLs that POSIX modes do not show, so keep the folder in a share only you can read |
 | Process sandbox | yes: no capabilities, `NoNewPrivileges`, the filesystem read-only except the collector's directory, private `/tmp` and devices, the kernel hidden, `@system-service` syscalls, IP and Unix sockets only | none; runs as your user with your user's access | none; runs as your user | none; runs as the user the task is set to (keep it off `root`) |
 | Binary directory writable only by the collector's account | yes, if you follow the recipe (`/opt/elixir-collector` owned by `collector`) | your home folder | your profile folder | a folder you own (README, Synology steps) |
-| Restart on crash, on the watchdog and after an update; stop on exit 2 | `Restart=always`, `RestartPreventExitStatus=2` | `KeepAlive`, **but launchd does not stop on exit 2** | task restart settings; **exit 2 is retried** | the loop stops on exit 2 |
+| Restart on crash, on the watchdog and after an update; stop on exit 2 | `Restart=always`, `RestartPreventExitStatus=2` | `KeepAlive`, **but launchd does not stop on exit 2** | `run-collector.cmd` loops, **and retries exit 2 every minute** (installs from before 2026-12-27 need `install.ps1` re-run: until then an update stops the collector until the next logon) | the loop stops on exit 2 |
 | Update swap never leaves the start path empty | yes (link aside, one rename) | yes | two renames; `run-collector.cmd` restores `collector.exe.prev` if power is lost between them (installs from before 2026-09-26 need `install.ps1` re-run) | yes |
-| A crash-looping update is restarted into the rollback | yes: a trial panic dies by SIGABRT, which `RestartPreventExitStatus=2` does not match | `KeepAlive` restarts any exit | task restart settings (exit 2 is retried) | yes: SIGABRT is not exit 2 |
+| A crash-looping update is restarted into the rollback | yes: a trial panic dies by SIGABRT, which `RestartPreventExitStatus=2` does not match | `KeepAlive` restarts any exit | `run-collector.cmd` restarts any exit (a trial panic is exit 2 here, so it cannot stop on 2) | yes: SIGABRT is not exit 2 |
 | Tested in CI | the unit under real systemd on ubuntu-latest (x86_64) and ubuntu-24.04-arm (arm64): start, `.env` repair, self-update through the sandbox, refusal of a release signed by another key, rollback of a release that crashes at startup, exit 2 | `go test` on macos-latest, including the fallback's real-process rollback | `go test` (including the rollback of a running .exe) and the ACL, wrapper and download-and-verify blocks of `install.ps1` on windows-latest | `run-forever.sh` under `sh` and `dash` |
 
 Gaps a later change could close:
@@ -100,5 +100,5 @@ Gaps a later change could close:
   the key is rotated out (SECURITY.md).
 - The first release that verifies signatures was installed by a client
   that did not, on the strength of the hub's hash alone.
-- launchd and Task Scheduler restart after exit 2 (a missing token).
+- launchd and the Windows loop restart after exit 2 (a missing token).
   That costs a restart every 10 seconds or every minute, not a failure.
