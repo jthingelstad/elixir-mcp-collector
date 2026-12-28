@@ -1,8 +1,8 @@
 # Windows
 
 Free on a PC that stays on; your home or office IP; x64 or ARM64; a
-Scheduled Task the installer registers (starts at logon, restarts on
-failure).
+Scheduled Task the installer registers (starts at logon, and starts the
+collector again whenever it exits).
 
 In PowerShell, in a folder of your choosing:
 
@@ -34,9 +34,12 @@ Notes:
   version that cannot start is rolled back to it (README, "Staying
   current"). `collector.exe.prev`, `collector.exe.trial`,
   `collector.exe.refused` and `collector.exe.failed` are the updater's;
-  leave them be. An install from before 2026-09-26 should re-run the
-  installer once, for the `run-collector.cmd` line that covers a power
-  cut mid-update.
+  leave them be.
+- **An install from before 2026-12-27 should re-run the installer once.**
+  A collector exits when it has updated itself, and the older
+  `run-collector.cmd` does not start it again, so it stays stopped until
+  the next logon. An older installer cannot replace a running collector:
+  take the new `install.ps1`, which stops it first.
 - The installer restricts `.env` to your account and SYSTEM (inheritance
   off), and checks the result. If you change the task to run as a
   different account, give that account read access to `.env` too, or
